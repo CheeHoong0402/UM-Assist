@@ -43,8 +43,10 @@ svg { display: block; flex: none; width: 1.5rem; height: 1.5rem; fill: none; str
 .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .top p { margin-top: .25rem; }
 .lead { margin: 0 0 1.25rem; font-size: 1.0588rem; }
-.segments { display: grid; grid-template-columns: 1fr 1fr; padding: .1875rem; margin: 0 0 1rem; background: var(--line); border-radius: 999px; }
-.segments button { min-height: 2.75rem; border-radius: 999px; background: none; color: var(--ink); font-size: .9412rem; }
+.segments { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: .1875rem; margin: 0 0 1rem; background: var(--line); border-radius: 1.25rem; }
+.segments button { flex-direction: column; gap: .125rem; min-height: 3.25rem; padding: .25rem 0; border-radius: 1.0625rem; background: none; color: var(--ink); font: 700 1.1765rem/1 var(--round); }
+.segments small { font-size: .7647rem; font-weight: 600; }
+.segments [aria-current] { color: var(--tint); }
 .segments [aria-pressed=true] { background: var(--card); box-shadow: 0 1px 3px rgb(21 35 63 / .18); }
 
 /* The day. --h is the class length in hours, so a three-hour class is visibly longer.

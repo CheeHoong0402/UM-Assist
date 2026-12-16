@@ -48,7 +48,7 @@ const clock = (ms) => time(ms).replace(':00', '').replace(/\s/g, '').toLowerCase
 const clockOf = (hhmm) => clock(Date.parse(`2026-01-01T${hhmm}:00+08:00`));
 const weekday = format({ weekday: 'long' }), dayMonth = format({ day: 'numeric', month: 'long' });
 const shortDay = format({ weekday: 'short', day: 'numeric', month: 'short' });
-const dayNumber = format({ day: 'numeric' }), month = format({ month: 'short' });
+const shortWeekday = format({ weekday: 'short' }), dayNumber = format({ day: 'numeric' }), month = format({ month: 'short' });
 const noon = (date) => Date.parse(`${date}T12:00:00+08:00`);
 const className = (c) => `${c.code} ${c.kind.toLowerCase()}`;
 
@@ -114,17 +114,17 @@ const empty = (words) => h('p', { class: 'empty' }, words);
 
 // ---- Today
 
-let shownDay = 0; // 0 is today, 1 is tomorrow
+let shownDate = null; // null follows today, or Monday at the weekend
 
 // Shown only where the class is not simply handled by the app.
-const LABELS = { failed: 'Not marked', skipped: 'Not attending', off: 'Mark it yourself', ended: 'Not marked', qr: 'Scan QR code' };
+const LABELS = { failed: 'Not marked', skipped: 'Not attending', off: 'Mark it yourself', ended: 'Not marked by the app', qr: 'Scan QR code' };
 
 function classRow(c, day) {
   const id = `${day.date}|${c.id}`, now = view.now >= c.start && view.now < c.end;
   const fresh = c.state === 'done' && !stamped.has(id);
   if (fresh) stamped.add(id);
   const look = { qr: 'yours', off: 'yours', ended: 'yours', skipped: 'skipped', failed: 'failed' }[c.state];
-  const byHand = c.cmid && view.now >= c.start && (['failed', 'off', 'ended'].includes(c.state) || (c.state === 'waiting' && c.byHand));
+  const byHand = c.cmid && day.date === view.days[0].date && view.now >= c.start && (['failed', 'off', 'ended'].includes(c.state) || (c.state === 'waiting' && c.byHand));
   return h('li', { class: look, 'data-tone': tone(c.code), style: ['--h', (c.end - c.start) / 3_600_000] },
     h('div', { class: 'hours' }, h('span', {}, clock(c.start)), h('span', {}, clock(c.end))),
     h('div', { class: 'paper' },
@@ -157,13 +157,16 @@ const newCourses = () => view.newCourses.map((c) => h('div', { class: 'notice' }
     h('button', { onclick: run(() => api('ignoreCourse', { id: c.id })) }, 'No, I will do it'))));
 
 function today() {
-  const day = view.days[shownDay], steps = setup();
-  const pick = (index, label) => h('button', { id: `day-${index}`, 'aria-pressed': String(shownDay === index), onclick: () => { shownDay = index; draw(); } }, label);
+  const [now, next] = view.days.map((d) => d.date), steps = setup();
+  const first = view.week.find((d) => d.date >= now), day = view.week.find((d) => d.date === shownDate) ?? first;
+  const near = { [now]: 'Today, ', [next]: 'Tomorrow, ' }[day.date] ?? '';
+  const pick = (d) => h('button', { id: `day-${d.date}`, 'aria-label': shortDay(noon(d.date)), 'aria-pressed': String(d === day), 'aria-current': d.date === now && 'date',
+    onclick: () => { shownDate = d === first ? null : d.date; draw(); } }, h('small', {}, shortWeekday(noon(d.date))), dayNumber(noon(d.date)));
   return [
-    h('div', { class: 'top' }, h('div', {}, h('h1', {}, weekday(noon(day.date))), h('p', { class: 'soft' }, dayMonth(noon(day.date))))),
+    h('div', { class: 'top' }, h('div', {}, h('h1', {}, weekday(noon(day.date))), h('p', { class: 'soft' }, near + dayMonth(noon(day.date))))),
     view.auth === 'expired' && steps,
     newCourses(),
-    h('div', { class: 'segments' }, pick(0, 'Today'), pick(1, 'Tomorrow')),
+    h('div', { class: 'segments' }, view.week.map(pick)),
     view.auth === 'none' && steps,
     day.classes.length ? h('ol', { class: 'day' }, day.classes.map((c) => classRow(c, day))) : h('div', { class: 'rows' }, empty('No classes')),
     view.auth === 'ok' && steps,

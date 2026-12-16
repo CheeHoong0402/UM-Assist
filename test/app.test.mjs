@@ -302,3 +302,19 @@ test('offers marking by hand only when SPeCTRUM has something to mark', async ()
   assert.equal(await waiting({ password: true }), true);
   assert.equal(await waiting(null), false);
 });
+
+test('shows Monday to Friday, and next week from Saturday', async () => {
+  const week = async (time) => (await start(time)).app.view().week.map((d) => d.date.slice(8));
+  for (const day of ['14', '16', '18']) assert.deepEqual(await week(`2026-12-${day}T09:00+08:00`), ['14', '15', '16', '17', '18']);
+  for (const day of ['19', '20']) assert.deepEqual(await week(`2026-12-${day}T09:00+08:00`), ['21', '22', '23', '24', '25']);
+  const t = await start('2026-12-18T09:00+08:00');
+  await t.app.act('addClass', { cmid: t.app.view().items[0].cmid, kind: 'Class', day: 6, start: '10:00', end: '11:00' });
+  assert.deepEqual(t.app.view().week.map((d) => d.date.slice(8)), ['14', '15', '16', '17', '18', '19'], 'a weekend class is still shown the day before');
+});
+
+test('a class not attended still says so later in the week', async () => {
+  const t = await start('2026-12-16T11:55+08:00');
+  await t.app.act('skip', { date: '2026-12-16', id: 'wia1007-l', on: true });
+  await t.until('2026-12-18T00:05+08:00');
+  assert.equal(t.app.view().week[2].classes.find((c) => c.id === 'wia1007-l').state, 'skipped');
+});

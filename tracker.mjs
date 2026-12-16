@@ -358,14 +358,15 @@ export class Tracker {
 
   view() {
     const { s } = this, now = this.clock();
-    const days = [now, now + DAY].map((ms) => {
-      const date = dateOf(ms);
-      return { date, skipped: Boolean(s.skips[date]), classes: this.on(date).map((c) => ({
-        id: c.id, code: c.code, kind: c.kind, cmid: c.cmid, start: c.startMs, end: c.endMs, skipped: Boolean(s.skips[c.key]), ...this.status(c, now),
-      })) };
-    });
+    const days = [now, now + DAY].map(dateOf), today = weekday(days[0]);
+    const monday = now + (today === 6 ? 2 : 1 - today) * DAY; // from Saturday, next week's
+    // A weekend day is added only when it is today or tomorrow and has a class.
+    const week = [...new Set([...days.filter((date) => this.on(date).length), ...[0, 1, 2, 3, 4].map((i) => dateOf(monday + i * DAY))])].sort();
+    const show = (date) => ({ date, skipped: Boolean(s.skips[date]), classes: this.on(date).map((c) => ({
+      id: c.id, code: c.code, kind: c.kind, cmid: c.cmid, start: c.startMs, end: c.endMs, skipped: Boolean(s.skips[c.key]), ...this.status(c, now),
+    })) });
     return {
-      now, auth: s.auth, name: s.name, lastOk: s.lastOk, pollError: s.pollError, days,
+      now, auth: s.auth, name: s.name, lastOk: s.lastOk, pollError: s.pollError, days: days.map(show), week: week.map(show),
       phones: s.subs.map((x) => x.endpoint), vapid: publicKey(this.env.VAPID_KEY),
       assignments: s.assignments.filter((a) => a.due > now).sort((a, b) => a.due - b.due),
       announcements: s.announcements,
@@ -383,7 +384,7 @@ export class Tracker {
     const shown = Object.values(m?.sessions ?? {});
     if (QR_COURSES.includes(c.code)) return { state: 'qr' };
     if (shown.length) return { state: 'done', shown: shown.find((x) => x.toLowerCase() !== 'present') ?? 'Present', at: m.at };
-    if (this.skipped(c)) return { state: 'skipped' };
+    if (this.skipped(c) || m?.status === 'skipped') return { state: 'skipped' };
     if (m?.status === 'failed') return { state: 'failed', why: m.why };
     if (!c.auto) return { state: 'off' };
     if (this.s.auth !== 'ok') return { state: 'signin' };
