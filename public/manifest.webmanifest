@@ -1,0 +1,15 @@
+{
+  "name": "UM Assist",
+  "short_name": "UM Assist",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#E9EDF4",
+  "theme_color": "#E9EDF4",
+  "icons": [
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
