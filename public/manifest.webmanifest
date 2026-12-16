@@ -3,8 +3,8 @@
   "short_name": "UM Assist",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#E9EDF4",
-  "theme_color": "#E9EDF4",
+  "background_color": "#EEF4FD",
+  "theme_color": "#EEF4FD",
   "icons": [
     {
       "src": "/icon-512.png",

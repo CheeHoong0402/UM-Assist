@@ -361,7 +361,7 @@ export class Tracker {
     const days = [now, now + DAY].map((ms) => {
       const date = dateOf(ms);
       return { date, skipped: Boolean(s.skips[date]), classes: this.on(date).map((c) => ({
-        id: c.id, code: c.code, kind: c.kind, start: c.startMs, end: c.endMs, skipped: Boolean(s.skips[c.key]), ...this.status(c, now),
+        id: c.id, code: c.code, kind: c.kind, cmid: c.cmid, start: c.startMs, end: c.endMs, skipped: Boolean(s.skips[c.key]), ...this.status(c, now),
       })) };
     });
     return {
@@ -388,7 +388,7 @@ export class Tracker {
     if (!c.auto) return { state: 'off' };
     if (this.s.auth !== 'ok') return { state: 'signin' };
     if (now >= c.endMs) return { state: 'ended' };
-    if (now >= c.startMs) return { state: 'waiting', why: m?.why };
+    if (now >= c.startMs) return { state: 'waiting', why: m?.why, byHand: m?.told.some((kind) => kind !== 'notopen') };
     return { state: 'upcoming' };
   }
 }

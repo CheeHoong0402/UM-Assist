@@ -1,4 +1,5 @@
-const main = document.querySelector('#main'), tabs = document.querySelector('#tabs'), notice = document.querySelector('#notice');
+const main = document.querySelector('#main'), tabs = document.querySelector('#tabs');
+const notice = document.querySelector('#notice'), sheet = document.querySelector('#sheet');
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const SITE = 'https://spectrum.um.edu.my';
 let view, noticeTimer;
@@ -17,6 +18,27 @@ function h(tag, props, ...children) {
   return node;
 }
 
+const ICONS = {
+  today: 'M4 9.5h16M8 3v4M16 3v4M6.5 5h11A2.5 2.5 0 0 1 20 7.5v10a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-10A2.5 2.5 0 0 1 6.5 5ZM9 14.5l2.2 2.2L15.5 12.5',
+  updates: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15L6 16.5ZM10 21h4M12 5V3.5',
+  settings: 'M4 7h10M18 7h2M4 12h2M10 12h10M4 17h8M16 17h4M16 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM8 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM14 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
+  next: 'M9 5l7 7-7 7',
+  refresh: 'M20 11.5A8 8 0 1 0 18 17M20 5v6.5h-6.5',
+  done: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8 12.5l2.8 2.8L16 9.5',
+  todo: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z',
+  remove: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8 12h8',
+};
+function icon(name, look) {
+  const make = (tag) => document.createElementNS('http://www.w3.org/2000/svg', tag);
+  const svg = make('svg'), path = make('path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  if (look) svg.setAttribute('class', look);
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
 const format = (options) => {
   const f = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kuala_Lumpur', ...options });
   return (ms) => f.format(ms);
@@ -24,14 +46,23 @@ const format = (options) => {
 const time = format({ hour: 'numeric', minute: '2-digit', hour12: true });
 const clock = (ms) => time(ms).replace(':00', '').replace(/\s/g, '').toLowerCase();
 const clockOf = (hhmm) => clock(Date.parse(`2026-01-01T${hhmm}:00+08:00`));
-const longDay = format({ weekday: 'long', day: 'numeric', month: 'long' });
+const weekday = format({ weekday: 'long' }), dayMonth = format({ day: 'numeric', month: 'long' });
 const shortDay = format({ weekday: 'short', day: 'numeric', month: 'short' });
 const dayNumber = format({ day: 'numeric' }), month = format({ month: 'short' });
 const noon = (date) => Date.parse(`${date}T12:00:00+08:00`);
 const className = (c) => `${c.code} ${c.kind.toLowerCase()}`;
 
+// Each course keeps one colour. There are seven, set in app.css.
+function tone(code) {
+  const at = [...new Set(view.classes.map((c) => c.code))].indexOf(code);
+  return at < 0 ? '' : String(at % 7);
+}
+
+// Messages go inside an open form, because the form covers everything else.
 function tell(message) {
-  notice.textContent = message;
+  const spot = sheet.open ? sheet.querySelector('[role=alert]') : notice;
+  spot.textContent = message;
+  if (sheet.open) return spot.scrollIntoView({ block: 'nearest' });
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => { notice.textContent = ''; }, 5000);
 }
@@ -42,7 +73,7 @@ async function api(name, args = {}) {
     response = await fetch(`/api/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) });
   } catch { throw new Error('No connection. Check your internet and try again.'); }
   const reply = await response.json().catch(() => ({ error: 'The app is not responding. Try again in a minute.' }));
-  if (response.status === 401 && name !== 'login') { view = null; draw(); }
+  if (response.status === 401 && name !== 'login') { view = null; sheet.close(); draw(); }
   if (reply.error) throw new Error(reply.error);
   if (reply.view) view = reply.view;
   return reply.result;
@@ -62,60 +93,80 @@ const run = (work, done) => async (event) => {
     if (event.type === 'change') draw(); // puts the switch back
   } finally { control.disabled = false; }
 };
-const toggle = (checked, work) => h('input', { type: 'checkbox', role: 'switch', checked, onchange: run((e) => work(e.target.checked)) });
+const toggle = (id, checked, work) => h('input', { id, type: 'checkbox', role: 'switch', checked, onchange: run((e) => work(e.target.checked)) });
+
+function openSheet(title, ...content) {
+  notice.textContent = '';
+  sheet.replaceChildren(
+    h('div', { class: 'top' }, h('h2', { id: 'sheet-title' }, title), h('button', { class: 'plain', onclick: () => sheet.close() }, 'Cancel')),
+    h('p', { role: 'alert' }), ...content.flat());
+  sheet.showModal();
+  sheet.scrollTop = 0;
+}
+
+// ---- Grouped lists
+
+const group = (title, rows, action) => h('section', { class: 'group' },
+  h('header', {}, h('h2', {}, title), action),
+  h('ul', { class: 'rows' }, rows.filter(Boolean).map((row) => h('li', {}, row))));
+const button = (label, onclick, look = '') => h('button', { class: `item ${look}`, onclick }, label);
+const empty = (words) => h('p', { class: 'empty' }, words);
 
 // ---- Today
 
-const STATES = {
-  upcoming: () => 'Present will be submitted when class starts.',
-  waiting: (c) => (c.why ? `${c.why} Still trying.` : 'Submitting now.'),
-  failed: (c) => `Not submitted. ${c.why ?? ''}`,
-  skipped: () => 'Nothing will be submitted.',
-  off: () => 'Mark this one yourself. Automatic submission is off.',
-  qr: () => 'Scan the QR code in class yourself.',
-  signin: () => 'Sign in to SPeCTRUM so the app can submit this.',
-  ended: () => 'Not submitted by the app.',
-  done: () => '',
-};
+let shownDay = 0; // 0 is today, 1 is tomorrow
+
+// Shown only where the class is not simply handled by the app.
+const LABELS = { failed: 'Not marked', skipped: 'Not attending', off: 'Mark it yourself', ended: 'Not marked', qr: 'Scan QR code' };
 
 function classRow(c, day) {
-  const id = `${day.date}|${c.id}`, note = STATES[c.state](c);
+  const id = `${day.date}|${c.id}`, now = view.now >= c.start && view.now < c.end;
   const fresh = c.state === 'done' && !stamped.has(id);
   if (fresh) stamped.add(id);
-  const canSkip = ['upcoming', 'waiting', 'skipped', 'signin'].includes(c.state) && view.now < c.end && !day.skipped;
-  const look = [view.now >= c.start && view.now < c.end && 'now', c.state === 'failed' && 'failed', c.state === 'skipped' && 'off'];
-  return h('li', { class: look.filter(Boolean).join(' '), style: ['--h', (c.end - c.start) / 3_600_000] },
-    h('div', { class: 'time' }, h('span', {}, clock(c.start)), h('span', {}, clock(c.end))),
-    h('div', { class: 'class' },
-      h('div', {}, h('h3', {}, className(c)), note && h('p', { class: `soft${c.state === 'failed' ? ' bad' : ''}` }, note)),
-      c.state === 'done' && h('div', { class: `stamp${fresh ? ' fresh' : ''}${c.shown === 'Present' ? '' : ' bad'}` }, c.shown, h('small', {}, clock(c.at))),
-      canSkip && h('label', { class: 'switch soft' }, 'Not attending', toggle(c.skipped, (on) => api('skip', { date: day.date, id: c.id, on })))));
+  const look = { qr: 'yours', off: 'yours', ended: 'yours', skipped: 'skipped', failed: 'failed' }[c.state];
+  const byHand = c.cmid && view.now >= c.start && (['failed', 'off', 'ended'].includes(c.state) || (c.state === 'waiting' && c.byHand));
+  return h('li', { class: look, 'data-tone': tone(c.code), style: ['--h', (c.end - c.start) / 3_600_000] },
+    h('div', { class: 'hours' }, h('span', {}, clock(c.start)), h('span', {}, clock(c.end))),
+    h('div', { class: 'paper' },
+      h('div', {},
+        h('div', { class: 'head' }, h('h3', {}, className(c)), now && h('span', { class: 'now' }, 'Now')),
+        LABELS[c.state] && h('p', {}, LABELS[c.state])),
+      c.state === 'done' && h('div', { class: `stamp${fresh ? ' fresh' : ''}${c.shown === 'Present' ? '' : ' wrong'}` }, c.shown, h('small', {}, clock(c.at))),
+      byHand && h('a', { class: `button${c.state === 'failed' ? ' danger' : ''}`, href: `${SITE}/mod/attendance/view.php?id=${c.cmid}`, target: '_blank', rel: 'noopener' }, 'Mark it on SPeCTRUM')));
 }
 
-function dayBlock(day) {
-  const left = day.classes.some((c) => view.now < c.end && ['upcoming', 'waiting', 'skipped', 'signin'].includes(c.state));
-  return [
-    day.classes.length ? h('ol', { class: 'timetable' }, day.classes.map((c) => classRow(c, day))) : h('p', { class: 'soft' }, 'No classes.'),
-    (left || day.skipped) && h('label', { class: 'switch' }, 'Not attending all day', toggle(day.skipped, (on) => api('skip', { date: day.date, on }))),
-  ];
+// Shown until both steps are done.
+function setup() {
+  if (view.auth === 'expired') {
+    return h('div', { class: 'notice bad' }, h('h3', {}, 'Your SPeCTRUM sign-in has expired'), h('p', {}, 'Attendance is not being marked until you sign in again.'),
+      h('button', { class: 'main', onclick: startSignIn }, 'Sign in again'));
+  }
+  const signedIn = view.auth === 'ok', alerted = view.phones.length > 0;
+  if (signedIn && alerted) return null;
+  const step = (done, title, onclick) => h(done ? 'div' : 'button', { class: 'item', ...(done ? {} : { onclick }) },
+    icon(done ? 'done' : 'todo', done ? 'good' : ''), h('span', { class: 'words' }, h('h3', {}, title), done && h('p', { class: 'soft' }, 'Done')), !done && icon('next', 'next'));
+  return group('Finish setting up', [
+    step(signedIn, 'Sign in to SPeCTRUM', startSignIn),
+    step(alerted, 'Turn on alerts', startAlerts),
+  ]);
 }
+
+const newCourses = () => view.newCourses.map((c) => h('div', { class: 'notice' },
+  h('h3', {}, `New course: ${c.code}`), h('p', {}, `Should the app mark your attendance for ${c.name}? Nothing is marked until you choose.`),
+  h('div', { class: 'actions' }, h('button', { class: 'main', onclick: () => addClass(c.id) }, 'Set it up'),
+    h('button', { onclick: run(() => api('ignoreCourse', { id: c.id })) }, 'No, I will do it'))));
 
 function today() {
-  const [first, second] = view.days;
+  const day = view.days[shownDay], steps = setup();
+  const pick = (index, label) => h('button', { id: `day-${index}`, 'aria-pressed': String(shownDay === index), onclick: () => { shownDay = index; draw(); } }, label);
   return [
-    h('h1', {}, longDay(noon(first.date))),
-    h('p', { class: `soft${view.pollError ? ' bad' : ''}` }, view.pollError || (view.lastOk ? `SPeCTRUM last checked at ${clock(view.lastOk)}.` : 'SPeCTRUM has not been checked yet.')),
-    view.auth !== 'ok' && h('div', { class: 'message bad' },
-      h('p', {}, view.auth === 'expired' ? 'Your SPeCTRUM sign-in has expired, so attendance is not being submitted.' : 'Sign in to SPeCTRUM to start submitting attendance.'),
-      h('a', { class: 'button main', href: '#settings' }, 'Go to sign-in')),
-    view.newCourses.length > 0 && h('div', { class: 'message' },
-      h('p', {}, `New course: ${view.newCourses.map((c) => c.code).join(', ')}. Nothing is submitted for it until you set it up.`),
-      h('a', { href: '#settings' }, 'Set it up in Settings')),
-    !view.phones.length && view.auth === 'ok' && h('div', { class: 'message' },
-      h('p', {}, 'Alerts are off, so you will not hear if attendance fails.'), h('a', { href: '#settings' }, 'Turn on alerts in Settings')),
-    dayBlock(first),
-    h('h2', {}, `Tomorrow, ${shortDay(noon(second.date))}`),
-    dayBlock(second),
+    h('div', { class: 'top' }, h('div', {}, h('h1', {}, weekday(noon(day.date))), h('p', { class: 'soft' }, dayMonth(noon(day.date))))),
+    view.auth === 'expired' && steps,
+    newCourses(),
+    h('div', { class: 'segments' }, pick(0, 'Today'), pick(1, 'Tomorrow')),
+    view.auth === 'none' && steps,
+    day.classes.length ? h('ol', { class: 'day' }, day.classes.map((c) => classRow(c, day))) : h('div', { class: 'rows' }, empty('No classes')),
+    view.auth === 'ok' && steps,
   ];
 }
 
@@ -127,53 +178,70 @@ function timeLeft(ms) {
   return hours < 48 ? `${hours} ${hours === 1 ? 'hour' : 'hours'} left` : `${Math.floor(hours / 24)} days left`;
 }
 
-const assignment = (a) => h('li', {}, h('a', { class: 'due', href: `${SITE}/mod/assign/view.php?id=${a.cmid}`, target: '_blank', rel: 'noopener' },
-  h('div', { class: 'day' }, dayNumber(a.due), h('small', {}, month(a.due))),
-  h('div', {}, h('h3', {}, a.name), h('p', { class: 'soft' }, `${a.code}, due ${shortDay(a.due)} at ${clock(a.due)}`),
-    h('p', { class: `soft${!a.submitted && a.due - view.now < 86_400_000 ? ' bad' : ''}` }, a.submitted ? 'Submitted' : timeLeft(a.due)))));
+function assignment(a) {
+  const look = a.submitted ? 'good' : a.due - view.now < 86_400_000 ? 'bad' : '';
+  return h('a', { class: 'item', 'data-tone': tone(a.code), href: `${SITE}/mod/assign/view.php?id=${a.cmid}`, target: '_blank', rel: 'noopener' },
+    h('span', { class: 'date' }, dayNumber(a.due), h('small', {}, month(a.due))),
+    h('span', { class: 'words' }, h('h3', {}, a.name), h('p', { class: 'soft' }, `${a.code}, ${shortDay(a.due)} at ${clock(a.due)}`),
+      h('p', { class: `soft ${look}` }, a.submitted ? 'Submitted' : timeLeft(a.due))),
+    icon('next', 'next'));
+}
 
-const announcement = (a) => h('li', {}, h('details', {},
-  h('summary', {}, h('h3', {}, a.title), h('p', { class: 'soft' }, `${a.code}, ${shortDay(a.at)}`)),
-  h('p', { class: 'body' }, a.body),
-  h('a', { href: `${SITE}/mod/forum/discuss.php?d=${a.id}`, target: '_blank', rel: 'noopener' }, 'Open in SPeCTRUM')));
+const announcement = (a) => h('details', { 'data-tone': tone(a.code) },
+  h('summary', { class: 'item' }, h('span', { class: 'chip' }),
+    h('span', { class: 'words' }, h('h3', {}, a.title), h('p', { class: 'soft' }, `${a.code}, ${shortDay(a.at)}`)), icon('next', 'next')),
+  h('div', { class: 'body' }, h('p', {}, a.body), h('a', { href: `${SITE}/mod/forum/discuss.php?d=${a.id}`, target: '_blank', rel: 'noopener' }, 'Open in SPeCTRUM')));
 
 const updates = () => [
-  h('h1', {}, 'Updates'),
-  h('div', { class: 'row' },
-    h('span', { class: `soft${view.pollError ? ' bad' : ''}` }, view.pollError || (view.lastOk ? `Last checked at ${clock(view.lastOk)}.` : 'Not checked yet.')),
-    view.auth === 'ok' && h('button', { class: 'quiet', onclick: run(() => api('checkNow')) }, 'Check now')),
-  h('h2', {}, 'Assignments due'),
-  view.assignments.length ? h('ul', { class: 'list' }, view.assignments.map(assignment)) : h('p', { class: 'soft' }, 'No deadlines coming up.'),
-  h('h2', {}, 'Announcements'),
-  view.announcements.length ? h('ul', { class: 'list' }, view.announcements.map(announcement)) : h('p', { class: 'soft' }, 'No announcements yet.'),
+  h('div', { class: 'top' },
+    h('div', {}, h('h1', {}, 'Updates'), h('p', { class: `soft${view.pollError ? ' bad' : ''}` }, view.pollError || (view.lastOk ? `Checked at ${clock(view.lastOk)}` : 'Not checked yet'))),
+    view.auth === 'ok' && h('button', { class: 'round', id: 'check', 'aria-label': 'Check SPeCTRUM now', onclick: run(async () => { await api('checkNow'); if (!view.pollError) tell('Up to date.'); }) }, icon('refresh'))),
+  group('Assignments due', view.assignments.length ? view.assignments.map(assignment) : [empty(view.auth === 'none' ? 'Sign in to SPeCTRUM to see your deadlines.' : 'No deadlines coming up.')]),
+  group('Announcements', view.announcements.length ? view.announcements.map(announcement) : [empty(view.auth === 'none' ? 'Sign in to SPeCTRUM to see announcements.' : 'No announcements yet.')]),
 ];
 
 // ---- Settings
 
-let signInUrl, editing; // which form is open on this screen
+let removing = false, allHistory = false;
 
-function signIn() {
-  const start = run(async () => { signInUrl = (await api('signinStart')).url; });
-  if (signInUrl) {
+// Today and tomorrow only, because that is as far ahead as the app can skip.
+function notAttending() {
+  const rows = view.days.flatMap((day, index) => {
+    const name = ['Today', 'Tomorrow'][index];
+    const classes = day.classes.filter((c) => ['upcoming', 'waiting', 'skipped', 'signin'].includes(c.state) && view.now < c.end);
+    if (!classes.length && !day.skipped) return [];
+    const row = (key, title, when, on, args, code) => h('label', { class: 'item switch', 'data-tone': code ? tone(code) : null }, code && h('span', { class: 'chip' }),
+      h('span', { class: 'words' }, h('h3', {}, title), when && h('p', { class: 'soft' }, when)), toggle(`skip-${key}`, on, (value) => api('skip', { date: day.date, on: value, ...args })));
     return [
-      h('ol', { class: 'steps' },
-        h('li', {}, 'Open SPeCTRUM and sign in as usual. If it offers to open an app, cancel that.'),
-        h('li', {}, 'On the last page, press and hold “Click here if the app does not open automatically”, then choose Copy Link. On a computer, right-click it and copy the link address.'),
-        h('li', {}, 'Come back here and paste the link. Do not share it: it gives access to your account.')),
-      h('form', { onsubmit: run(async (e) => { await api('signinFinish', { link: e.target.link.value }); signInUrl = null; }, 'Signed in to SPeCTRUM.') },
-        h('a', { class: 'button', href: signInUrl, target: '_blank', rel: 'noopener' }, 'Open SPeCTRUM'),
-        h('label', {}, 'Copied link', h('input', { name: 'link', type: 'password', autocomplete: 'off', required: true })),
-        h('div', { class: 'row' }, h('button', { class: 'main' }, 'Finish sign-in'),
-          h('button', { type: 'button', class: 'quiet', onclick: run(() => { signInUrl = null; }) }, 'Cancel'))),
+      row(day.date, `${name}, all day`, null, day.skipped, {}),
+      ...(day.skipped ? [] : classes.map((c) => row(`${day.date}|${c.id}`, className(c), `${name} at ${clock(c.start)}`, c.skipped, { id: c.id }, c.code))),
     ];
+  });
+  return group('Not attending', rows.length ? rows : [empty('No classes left today or tomorrow')]);
+}
+
+const startSignIn = run(async () => {
+  const { url } = await api('signinStart');
+  openSheet('Sign in to SPeCTRUM',
+    h('ol', { class: 'steps' },
+      h('li', {}, 'Open SPeCTRUM and sign in as usual. If it offers to open an app, cancel that.'),
+      h('li', {}, 'On the last page, press and hold “Click here if the app does not open automatically”, then choose Copy Link. On a computer, right-click it and copy the link address.'),
+      h('li', {}, 'Come back here and paste the link. Do not share it: it gives access to your account.')),
+    h('form', { onsubmit: run(async (e) => { await api('signinFinish', { link: e.target.link.value }); sheet.close(); }, 'Signed in to SPeCTRUM.') },
+      h('a', { class: 'button', href: url, target: '_blank', rel: 'noopener' }, 'Open SPeCTRUM'),
+      h('label', { class: 'field' }, 'Copied link', h('input', { name: 'link', type: 'password', autocomplete: 'off', required: true })),
+      h('button', { class: 'main' }, 'Finish sign-in')));
+});
+
+function spectrum() {
+  if (view.auth !== 'ok') {
+    return group('SPeCTRUM', [button(view.auth === 'expired' ? 'Sign in again' : 'Sign in to SPeCTRUM', startSignIn)]);
   }
-  if (view.auth === 'ok') {
-    const disconnect = async () => { if (confirm('Disconnect SPeCTRUM? The app will stop submitting attendance.')) await api('disconnect'); };
-    return [h('p', {}, `Signed in as ${view.name}.`),
-      h('div', { class: 'row' }, h('button', { onclick: start }, 'Sign in again'), h('button', { class: 'quiet', onclick: run(disconnect) }, 'Disconnect'))];
-  }
-  return [h('p', {}, view.auth === 'expired' ? 'Your sign-in has expired. Sign in again to keep submitting attendance.' : 'Connect your SPeCTRUM account. The app never sees your password.'),
-    h('button', { class: 'main', onclick: start }, 'Sign in to SPeCTRUM')];
+  const disconnect = run(async () => { if (confirm('Disconnect SPeCTRUM? The app will stop marking attendance.')) await api('disconnect'); });
+  return group('SPeCTRUM', [
+    h('div', { class: 'item' }, 'Signed in as', h('span', { class: 'words value' }, view.name)),
+    button('Sign in again', startSignIn), button('Disconnect', disconnect, 'bad'),
+  ]);
 }
 
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -190,84 +258,76 @@ async function alertsOn() {
   await api('testAlert');
 }
 
-function alerts() {
-  if (!('PushManager' in window)) {
-    return h('p', {}, installed() ? 'This device cannot receive alerts. They need iOS 16.4 or later.'
-      : 'On your iPhone, open this page in Safari, tap Share, then Add to Home Screen. Open the app from there to turn on alerts.');
-  }
-  if (phone && view.phones.includes(phone)) {
-    return [h('p', {}, 'Alerts are on for this device. Attendance alerts always come through. Others that arrive after 11pm wait until 7am.'),
-      h('button', { onclick: run(() => api('testAlert'), 'Test alert sent.') }, 'Send a test alert')];
-  }
-  return [h('p', {}, 'Get told when attendance is submitted or fails, and when SPeCTRUM has something new.'),
-    h('button', { class: 'main', onclick: run(alertsOn, 'Alerts are on.') }, 'Turn on alerts')];
+function startAlerts(event) {
+  if ('PushManager' in window) return run(alertsOn, 'Alerts are on.')(event);
+  if (installed()) return tell('This device cannot receive alerts. They need iOS 16.4 or later.');
+  openSheet('Add it to your Home Screen', h('p', { class: 'lead' }, 'iPhones only allow alerts from apps on the Home Screen.'),
+    h('ol', { class: 'steps' }, h('li', {}, 'Open this page in Safari.'), h('li', {}, 'Tap Share, then Add to Home Screen.'),
+      h('li', {}, 'Open UM Assist from its new icon, enter your app code, then turn on alerts.')));
 }
+
+const alerts = () => (phone && view.phones.includes(phone)
+  ? group('Alerts', [h('div', { class: 'item' }, 'This device', h('span', { class: 'words value' }, 'On')), button('Send a test alert', run(() => api('testAlert'), 'Test alert sent.'))])
+  : group('Alerts', [button('Turn on alerts', startAlerts)]));
 
 function classSettings(c) {
   const lost = c.missing && !c.qr && !c.ended;
-  const note = c.qr ? 'Uses a QR code, so the app never touches it.' : c.ended ? 'This course is no longer current.' : lost ? `“${c.item}” was not found on SPeCTRUM.` : c.item;
-  const remove = async () => { if (confirm(`Remove ${className(c)} from your timetable?`)) await api('removeClass', { id: c.id }); };
-  const about = h('span', {}, h('h3', {}, className(c)), h('p', { class: 'soft' }, `${DAYS[c.day]}, ${clockOf(c.start)} to ${clockOf(c.end)}`));
-  return h('li', {},
-    c.qr ? about : h('label', { class: 'switch' }, about, toggle(c.auto, (on) => api('auto', { id: c.id, on }))),
-    h('p', { class: `soft${lost ? ' bad' : ''}` }, note),
-    editing === 'remove' && h('button', { class: 'quiet bad', onclick: run(remove) }, 'Remove'));
+  const note = c.qr ? 'QR code' : c.ended ? 'This course is no longer current' : lost ? `“${c.item}” was not found on SPeCTRUM` : c.item;
+  const words = h('span', { class: 'words' }, h('h3', {}, className(c)),
+    h('p', { class: 'soft' }, `${DAYS[c.day]}, ${clockOf(c.start)} to ${clockOf(c.end)}`), h('p', { class: `soft${lost ? ' bad' : ''}` }, note));
+  if (removing) {
+    const remove = run(async () => { if (confirm(`Remove ${className(c)} from your timetable?`)) await api('removeClass', { id: c.id }); });
+    return h('div', { class: 'item' }, h('button', { class: 'remove', 'aria-label': `Remove ${className(c)}`, onclick: remove }, icon('remove')), words);
+  }
+  return h(c.qr ? 'div' : 'label', { class: 'item', 'data-tone': tone(c.code) }, h('span', { class: 'chip' }), words,
+    !c.qr && toggle(`auto-${c.id}`, c.auto, (on) => api('auto', { id: c.id, on })));
 }
 
-function addClass() {
-  const items = view.items.filter((i) => !editing.course || i.courseid === editing.course);
-  const field = (label, control) => h('label', {}, label, control);
+function addClass(course) {
+  if (!view.items.length) return tell('Sign in to SPeCTRUM first.');
+  const items = view.items.filter((i) => !course || i.courseid === course);
+  const field = (label, control) => h('label', { class: 'field' }, label, control);
   const save = async (e) => {
     const f = e.target.elements;
     await api('addClass', { cmid: f.cmid.value, kind: f.kind.value, day: Number(f.day.value), start: f.start.value, end: f.end.value });
-    editing = null;
+    sheet.close();
   };
-  return h('form', { onsubmit: run(save, 'Class added.') },
+  openSheet('Add a class', h('form', { onsubmit: run(save, 'Class added.') },
     field('Your attendance item on SPeCTRUM', h('select', { name: 'cmid', required: true }, h('option', { value: '' }, 'Choose one'),
       items.map((i) => h('option', { value: i.cmid }, `${i.code}: ${i.name} (${i.section})`)))),
-    h('p', { class: 'soft' }, 'Choose the one for your own group. The app marks you present there every week.'),
+    h('p', { class: 'soft' }, 'Choose the one for your own group.'),
     h('div', { class: 'pair' },
       field('Type', h('select', { name: 'kind' }, ['Lecture', 'Tutorial', 'Lab', 'Online class'].map((k) => h('option', {}, k)))),
       field('Day', h('select', { name: 'day' }, [1, 2, 3, 4, 5, 6, 0].map((d) => h('option', { value: String(d) }, DAYS[d]))))),
     h('div', { class: 'pair' },
       field('Starts', h('input', { name: 'start', type: 'time', required: true })),
       field('Ends', h('input', { name: 'end', type: 'time', required: true }))),
-    h('div', { class: 'row' }, h('button', { class: 'main' }, 'Add class'),
-      h('button', { type: 'button', class: 'quiet', onclick: run(() => { editing = null; }) }, 'Cancel')));
+    h('button', { class: 'main' }, 'Add class')));
 }
 
-function newCourse(c) {
-  return h('div', { class: 'message' }, h('p', {}, `${c.name} is new. Should the app submit its attendance?`),
-    h('div', { class: 'row' }, h('button', { onclick: run(() => { editing = { course: c.id }; }) }, 'Set it up'),
-      h('button', { class: 'quiet', onclick: run(() => api('ignoreCourse', { id: c.id })) }, 'No, I will do it')));
+const RESULTS = { done: (m) => m.shown.join(', '), failed: () => 'Not marked', skipped: () => 'Not attending' };
+function past(m) {
+  const wrong = m.status === 'failed' || m.shown.some((x) => x !== 'Present');
+  return h('div', { class: 'item' }, h('span', { class: 'words' }, h('h3', {}, m.label), h('p', { class: 'soft' }, `${shortDay(m.start)} at ${clock(m.start)}`),
+    h('p', { class: `soft ${wrong ? 'bad' : m.status === 'done' ? 'good' : ''}` }, RESULTS[m.status](m))));
 }
-
-const RESULTS = { done: (m) => m.shown.join(', '), failed: (m) => `Not submitted. ${m.why ?? ''}`, skipped: () => 'Not attending' };
-const past = (m) => h('li', {}, h('h3', {}, m.label), h('p', { class: 'soft' }, `${shortDay(m.start)}, ${clock(m.start)}`),
-  h('p', { class: m.status === 'failed' ? 'bad' : 'soft' }, RESULTS[m.status](m)));
 
 const settings = () => [
-  h('h1', {}, 'Settings'),
-  h('h2', {}, 'SPeCTRUM'), signIn(),
-  h('h2', {}, 'Alerts'), alerts(),
-  h('h2', {}, 'Submit automatically'),
-  view.newCourses.map(newCourse),
-  h('ul', { class: 'list' }, view.classes.map(classSettings)),
-  editing && editing !== 'remove' ? addClass() : h('div', { class: 'row gap' },
-    !editing && h('button', { onclick: run(() => { if (!view.items.length) throw new Error('Sign in to SPeCTRUM first.'); editing = {}; }) }, 'Add a class'),
-    h('button', { class: 'quiet', onclick: run(() => { editing = editing ? null : 'remove'; }) }, editing ? 'Done' : 'Remove classes')),
-  h('h2', {}, 'Attendance history'),
-  view.history.length ? h('ul', { class: 'list' }, view.history.map(past)) : h('p', { class: 'soft' }, 'Each class appears here once it is marked or has ended.'),
+  h('div', { class: 'top' }, h('h1', {}, 'Settings')),
+  newCourses(), notAttending(), spectrum(), alerts(),
+  group('Classes marked for you', [...view.classes.map(classSettings), button('Add a class', () => addClass())],
+    h('button', { class: 'plain', id: 'edit', onclick: () => { removing = !removing; draw(); } }, removing ? 'Done' : 'Edit')),
+  group('Attendance history', view.history.length ? [...view.history.slice(0, allHistory ? undefined : 6).map(past),
+    !allHistory && view.history.length > 6 && button('Show all', () => { allHistory = true; draw(); })] : [empty('Nothing yet')]),
 ];
 
 // ---- Frame
 
-const login = () => [
-  h('h1', {}, 'UM Assist'), h('p', {}, 'Enter the app code you were shown when you set this up.'),
+const login = () => [h('div', { class: 'welcome' },
+  h('img', { src: '/icon-180.png', alt: '' }), h('h1', {}, 'UM Assist'), h('p', {}, 'Enter the app code you were shown when you set this up.'),
   h('form', { onsubmit: run(async (e) => { await api('login', { code: e.target.code.value }); await api('view'); }) },
-    h('label', {}, 'App code', h('input', { name: 'code', autocomplete: 'current-password', autocapitalize: 'none', spellcheck: 'false', required: true })),
-    h('button', { class: 'main' }, 'Open the app')),
-];
+    h('label', { class: 'field' }, 'App code', h('input', { name: 'code', autocomplete: 'current-password', autocapitalize: 'none', spellcheck: 'false', required: true })),
+    h('button', { class: 'main' }, 'Open UM Assist')))];
 
 const SCREENS = { today, updates, settings };
 const screen = () => (Object.hasOwn(SCREENS, location.hash.slice(1)) ? location.hash.slice(1) : 'today');
@@ -275,7 +335,9 @@ const screen = () => (Object.hasOwn(SCREENS, location.hash.slice(1)) ? location.
 function draw() {
   tabs.hidden = !view;
   for (const link of tabs.children) link.hash === `#${screen()}` ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current');
+  const focused = main.contains(document.activeElement) && document.activeElement.id;
   main.replaceChildren(...(view ? SCREENS[screen()]() : login()).flat(3).filter(Boolean));
+  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
 }
 
 async function refresh() {
@@ -286,15 +348,19 @@ async function refresh() {
 }
 
 // Redrawing would clear a half-filled form or close an announcement being read.
-const busy = () => Boolean(document.hidden || main.querySelector('form, details[open]'));
+const busy = () => Boolean(document.hidden || sheet.open || main.querySelector('form, details[open]'));
 
-addEventListener('hashchange', () => { draw(); scrollTo(0, 0); });
+for (const link of tabs.children) link.prepend(icon(link.hash.slice(1)));
+sheet.addEventListener('click', (event) => { // a tap outside the form closes it
+  if (event.target === sheet && event.clientY < sheet.getBoundingClientRect().top) sheet.close();
+});
+addEventListener('hashchange', () => { removing = false; draw(); scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => { if (!busy()) refresh(); });
 setInterval(() => { if (view && !busy()) refresh(); }, 60_000);
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js');
-  navigator.serviceWorker.addEventListener('message', ({ data }) => { location.hash = data; refresh(); });
+  navigator.serviceWorker.addEventListener('message', ({ data }) => { sheet.close(); location.hash = data; refresh(); });
   navigator.serviceWorker.ready.then(async (worker) => {
     phone = (await worker.pushManager?.getSubscription())?.endpoint;
     if (view && !busy()) draw();

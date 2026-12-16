@@ -292,3 +292,13 @@ test('alerts are signed for the right push service, and a removed phone is forgo
   await assert.rejects(t.app.act('testAlert'), /could not be sent/);
   assert.equal(t.app.view().phones.length, 0);
 });
+
+test('offers marking by hand only when SPeCTRUM has something to mark', async () => {
+  const waiting = async (options) => {
+    const t = await start('2026-12-16T11:55+08:00', (s) => options && s.session(LECTURE, ...L, options));
+    await t.until('2026-12-16T13:50+08:00');
+    return t.today('wia1007-l').byHand;
+  };
+  assert.equal(await waiting({ password: true }), true);
+  assert.equal(await waiting(null), false);
+});
