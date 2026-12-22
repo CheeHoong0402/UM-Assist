@@ -195,17 +195,53 @@ const announcement = (a) => h('details', { 'data-tone': tone(a.code) },
     h('span', { class: 'words' }, h('h3', {}, a.title), h('p', { class: 'soft' }, `${a.code}, ${shortDay(a.at)}`)), icon('next', 'next')),
   h('div', { class: 'body' }, h('p', {}, a.body), h('a', { href: `${SITE}/mod/forum/discuss.php?d=${a.id}`, target: '_blank', rel: 'noopener' }, 'Open in SPeCTRUM')));
 
-const updates = () => [
-  h('div', { class: 'top' },
-    h('div', {}, h('h1', {}, 'Updates'), h('p', { class: `soft${view.pollError ? ' bad' : ''}` }, view.pollError || (view.lastOk ? `Checked at ${clock(view.lastOk)}` : 'Not checked yet'))),
-    view.auth === 'ok' && h('button', { class: 'round', id: 'check', 'aria-label': 'Check SPeCTRUM now', onclick: run(async () => { await api('checkNow'); if (!view.pollError) tell('Up to date.'); }) }, icon('refresh'))),
-  group('Assignments due', view.assignments.length ? view.assignments.map(assignment) : [empty(view.auth === 'none' ? 'Sign in to SPeCTRUM to see your deadlines.' : 'No deadlines coming up.')]),
-  group('Announcements', view.announcements.length ? view.announcements.map(announcement) : [empty(view.auth === 'none' ? 'Sign in to SPeCTRUM to see announcements.' : 'No announcements yet.')]),
-];
+const material = (m) => h('a', { class: 'item', 'data-tone': tone(m.code), href: `${SITE}/mod/${m.type}/view.php?id=${m.cmid}`, target: '_blank', rel: 'noopener' },
+  h('span', { class: 'chip' }),
+  h('span', { class: 'words' }, h('h3', {}, m.name), h('p', { class: 'soft' }, [m.code, m.section, m.at && shortDay(m.at)].filter(Boolean).join(', '))), icon('next', 'next'));
+
+const RESULTS = { done: (m) => m.shown.join(', '), failed: () => 'Not marked', skipped: () => 'Not attending' };
+function past(m) {
+  const wrong = m.status === 'failed' || m.shown.some((x) => x !== 'Present');
+  return h('div', { class: 'item' }, h('span', { class: 'words' }, h('h3', {}, m.label), h('p', { class: 'soft' }, `${shortDay(m.start)} at ${clock(m.start)}`),
+    h('p', { class: `soft ${wrong ? 'bad' : m.status === 'done' ? 'good' : ''}` }, RESULTS[m.status](m))));
+}
+
+// Set aside, not removed, because a title can be misread.
+function otherGroups(rows) {
+  return rows.length > 0 && group('For other groups', [h('details', {},
+    h('summary', { class: 'item' }, h('span', { class: 'words' }, `${rows.length} ${rows.length === 1 ? 'update' : 'updates'} not for your group`), icon('next', 'next')),
+    h('ul', { class: 'rows' }, rows.map((row) => h('li', {}, row))))]);
+}
+
+const mine = (list) => list.filter((x) => !x.other), others = (list) => list.filter((x) => x.other);
+
+let category = 'all'; // what the Updates screen shows
+const CATEGORIES = [['deadlines', 'Deadlines'], ['announcements', 'Announcements'], ['materials', 'Materials'], ['attendance', 'Attendance record']];
+
+function updates() {
+  const lists = {
+    deadlines: [view.assignments, assignment, 'No deadlines coming up.'], announcements: [view.announcements, announcement, 'No announcements yet.'],
+    materials: [view.materials, material, 'No materials yet.'], attendance: [view.history, past, 'Nothing yet.'],
+  };
+  const shown = CATEGORIES.filter(([id]) => category === 'all' || category === id).map(([id, name]) => [id, name, ...lists[id]]);
+  return [
+    h('div', { class: 'top' },
+      h('div', {}, h('h1', {}, 'Updates'), h('p', { class: `soft${view.pollError ? ' bad' : ''}` }, view.pollError || (view.lastOk ? `Checked at ${clock(view.lastOk)}` : 'Not checked yet'))),
+      view.auth === 'ok' && h('button', { class: 'round', id: 'check', 'aria-label': 'Check SPeCTRUM now', onclick: run(async () => { await api('checkNow'); if (!view.pollError) tell('Up to date.'); }) }, icon('refresh'))),
+    h('label', { class: 'field' }, 'Show', h('select', { id: 'category', onchange: (e) => { category = e.target.value; draw(); } },
+      [['all', 'Everything'], ...CATEGORIES].map(([id, name]) => h('option', { value: id, selected: id === category }, name)))),
+    shown.map(([id, name, list, row, none]) => {
+      const rows = mine(list), more = category === 'all' && rows.length > 6;
+      return group(name, rows.length ? [...(more ? rows.slice(0, 6) : rows).map(row), more && button(`Show all ${rows.length}`, () => { category = id; draw(); scrollTo(0, 0); })]
+        : [empty(view.auth === 'none' ? 'Sign in to SPeCTRUM to see this.' : none)]);
+    }),
+    otherGroups(shown.flatMap(([, , list, row]) => others(list).map(row))),
+  ];
+}
 
 // ---- Settings
 
-let removing = false, allHistory = false;
+let removing = false;
 
 // Today and tomorrow only, because that is as far ahead as the app can skip.
 function notAttending() {
@@ -308,20 +344,11 @@ function addClass(course) {
     h('button', { class: 'main' }, 'Add class')));
 }
 
-const RESULTS = { done: (m) => m.shown.join(', '), failed: () => 'Not marked', skipped: () => 'Not attending' };
-function past(m) {
-  const wrong = m.status === 'failed' || m.shown.some((x) => x !== 'Present');
-  return h('div', { class: 'item' }, h('span', { class: 'words' }, h('h3', {}, m.label), h('p', { class: 'soft' }, `${shortDay(m.start)} at ${clock(m.start)}`),
-    h('p', { class: `soft ${wrong ? 'bad' : m.status === 'done' ? 'good' : ''}` }, RESULTS[m.status](m))));
-}
-
 const settings = () => [
   h('div', { class: 'top' }, h('h1', {}, 'Settings')),
   newCourses(), notAttending(), spectrum(), alerts(),
   group('Classes marked for you', [...view.classes.map(classSettings), button('Add a class', () => addClass())],
     h('button', { class: 'plain', id: 'edit', onclick: () => { removing = !removing; draw(); } }, removing ? 'Done' : 'Edit')),
-  group('Attendance history', view.history.length ? [...view.history.slice(0, allHistory ? undefined : 6).map(past),
-    !allHistory && view.history.length > 6 && button('Show all', () => { allHistory = true; draw(); })] : [empty('Nothing yet')]),
 ];
 
 // ---- Frame
@@ -363,7 +390,7 @@ setInterval(() => { if (view && !busy()) refresh(); }, 60_000);
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js');
-  navigator.serviceWorker.addEventListener('message', ({ data }) => { sheet.close(); location.hash = data; refresh(); });
+  navigator.serviceWorker.addEventListener('message', ({ data }) => { sheet.close(); category = 'all'; location.hash = data; refresh(); });
   navigator.serviceWorker.ready.then(async (worker) => {
     phone = (await worker.pushManager?.getSubscription())?.endpoint;
     if (view && !busy()) draw();

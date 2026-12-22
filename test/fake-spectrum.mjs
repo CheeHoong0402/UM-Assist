@@ -13,7 +13,7 @@ const escaped = (s) => s.replaceAll('&', '&amp;');
 
 export class FakeSpectrum {
   constructor(clock, token = 'secrettoken') {
-    Object.assign(this, { clock, token, down: false, opened: [], submitted: [], calls: [], sessions: [], assignments: [], announcements: [], done: new Set() });
+    Object.assign(this, { clock, token, down: false, opened: [], submitted: [], calls: [], sessions: [], materials: [], assignments: [], announcements: [], done: new Set() });
     this.courses = CODES.map((code, i) => ({ id: i + 1, fullname: `${code} COURSE ${i}`, shortname: code, enddate: 0 }));
     this.items = TIMETABLE.filter((c) => c.item).map((c, i) => ({ id: 100 + i, course: CODES.indexOf(c.code) + 1, name: c.item }));
     this.items.push({ id: 200, course: 5, name: 'Attendance (Lecture: OCC 4, 5, 6, 9, 11, 12, 14)' }, { id: 201, course: 6, name: 'Tutorial Attendance OCC 3' });
@@ -38,7 +38,8 @@ export class FakeSpectrum {
   core_webservice_get_site_info() { return { userid: 7, fullname: 'Test Student' }; }
   core_enrol_get_users_courses() { return this.courses; }
   core_course_get_contents(p) {
-    return [{ name: 'Attendance', modules: this.items.filter((i) => i.course === Number(p.get('courseid'))).map((i) => ({ id: i.id, modname: 'attendance', name: escaped(i.name) })) }];
+    return [{ name: 'Attendance', modules: this.items.filter((i) => i.course === Number(p.get('courseid'))).map((i) => ({ id: i.id, modname: 'attendance', name: escaped(i.name) })) },
+      ...this.materials.filter((m) => m.course === Number(p.get('courseid'))).map(({ id, modname, name, section, at, ...rest }) => ({ name: section, modules: [{ id, modname, name: escaped(name), contentsinfo: { lastmodified: at }, ...rest }] }))];
   }
   mod_assign_get_assignments() {
     return { courses: this.courses.map((c) => ({ id: c.id, shortname: c.shortname, assignments: this.assignments.filter((a) => a.course === c.id) })) };

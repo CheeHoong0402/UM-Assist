@@ -4,6 +4,10 @@
 // These courses take attendance by QR code. The app never opens their attendance.
 export const QR_COURSES = ['WIX1003'];
 
+// Your OCC or tutorial group in each course. Updates that name only other groups are set aside.
+// A course that is not listed here shows everything.
+export const MY_GROUPS = { WIX1001: 5, WIX1002: 10, WIX1003: 11, WIA1007: 2, GIG1003: 2, GIG1017: 2, GUL1001: 29 };
+
 export const TIMETABLE = [
   { id: 'wix1001-l', code: 'WIX1001', kind: 'Lecture', day: 1, start: '08:00', end: '10:00', auto: true, item: 'Attendance (Lectures)' },
   { id: 'wix1002-l', code: 'WIX1002', kind: 'Lecture', day: 1, start: '12:00', end: '14:00', auto: true, item: 'Attendance k ( L) @ Bilik Kuliah Monday 12:00 - 02:00 (Rasha Atallah)' },

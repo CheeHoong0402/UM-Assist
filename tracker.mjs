@@ -1,7 +1,7 @@
 // The app's rules: when to submit attendance, what to check on SPeCTRUM, and when to send alerts.
-import { attendancePage, call, LoginExpired, parseAttendance, parseForm, sessionTimes, signInUrl, text, tokenFromLink } from './spectrum.mjs';
+import { attendancePage, call, groupsIn, LoginExpired, parseAttendance, parseForm, sessionTimes, signInUrl, text, tokenFromLink } from './spectrum.mjs';
 import { publicKey, send } from './push.mjs';
-import { QR_COURSES, TIMETABLE } from './timetable.mjs';
+import { MY_GROUPS, QR_COURSES, TIMETABLE } from './timetable.mjs';
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const malaysia = (ms) => new Date(ms + 8 * HOUR); // read with getUTC* methods
@@ -12,9 +12,29 @@ const when = (ms) => malaysia(ms).toLocaleString('en-GB', { weekday: 'short', da
 const ids = (name, list) => Object.fromEntries(list.map((id, i) => [`${name}[${i}]`, id]));
 const label = (cls) => `${cls.code} ${cls.kind.toLowerCase()}`;
 
+const MATERIALS = ['resource', 'folder', 'url', 'page', 'book']; // Moodle's names for files, links and pages
+
+// True if it names only other groups. The title decides; the message is read only when the title names none.
+function forOthers({ code, title, name, body }) {
+  if (!MY_GROUPS[code]) return false;
+  for (const words of [title ?? name, body ?? '']) {
+    const groups = groupsIn(words);
+    if (!groups) return false;
+    if (groups.length) return !groups.includes(MY_GROUPS[code]);
+  }
+  return false;
+}
+
+// The same for two copies of one announcement. Short ones like "No class" must also be in the same course.
+function copyKey({ code, title, body }) {
+  const plain = (words) => words.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const words = plain(body);
+  return `${words.length < 40 ? code : ''}|${plain(title.replace(/^\W*(?:(?:gentle )?reminder|repost|re|fwd?)\b/i, ''))}|${words}`;
+}
+
 const blank = () => ({
   auth: 'none', token: null, passport: null, userid: null, name: '', since: 0,
-  courses: [], choices: {}, items: [], itemsAt: 0, classes: structuredClone(TIMETABLE),
+  courses: [], choices: {}, items: [], materials: [], itemsAt: 0, classes: structuredClone(TIMETABLE),
   marks: {}, skips: {}, assignments: [], seen: {}, reminded: {}, announcements: [], started: {},
   outbox: [], subs: [], contact: '', lastPoll: 0, lastOk: 0, pollError: '',
 });
@@ -211,7 +231,7 @@ export class Tracker {
     const changed = courses.map((c) => c.id).join() !== s.courses.map((c) => c.id).join();
     s.courses = courses;
     if (changed) s.itemsAt = 0;
-    if (now - s.itemsAt > DAY) await this.readItems(token);
+    if (now - s.itemsAt > HOUR) await this.readItems(token);
     for (const c of courses) {
       if (s.choices[c.id]) continue;
       s.choices[c.id] = QR_COURSES.includes(c.code) || s.classes.some((x) => x.code === c.code) ? 'set' : 'ask';
@@ -219,28 +239,32 @@ export class Tracker {
     }
   }
 
-  // Lists attendance items by name. This does not open them.
+  // Lists attendance items and course materials by name. This does not open them.
   async readItems(token) {
     const { s } = this;
-    const items = [];
+    const items = [], materials = [];
     let complete = true;
     for (const c of s.courses) {
-      if (QR_COURSES.includes(c.code)) continue;
       let sections;
       try {
         sections = await call(token, 'core_course_get_contents', { courseid: c.id, 'options[0][name]': 'excludecontents', 'options[0][value]': 1 });
       } catch (error) {
         if (error instanceof LoginExpired) throw error;
         console.log(`${c.code} items: ${error.message}`);
-        items.push(...s.items.filter((x) => x.courseid === c.id)); // keep what was known and read it again next time
+        // Keep what was known and read it again next time.
+        items.push(...s.items.filter((x) => x.courseid === c.id));
+        materials.push(...s.materials.filter((x) => x.courseid === c.id));
         complete = false;
         continue;
       }
       for (const section of sections) for (const x of section.modules) {
-        if (x.modname === 'attendance') items.push({ cmid: x.id, courseid: c.id, code: c.code, name: text(x.name), section: text(section.name) });
+        const found = { cmid: x.id, courseid: c.id, code: c.code, name: text(x.name), section: text(section.name) };
+        if (x.modname === 'attendance' && !QR_COURSES.includes(c.code)) items.push(found);
+        if (MATERIALS.includes(x.modname) && x.uservisible !== false) materials.push({ ...found, type: x.modname, at: (x.contentsinfo?.lastmodified ?? 0) * 1000 });
       }
     }
     s.items = items;
+    s.materials = materials.sort((a, b) => b.at - a.at).slice(0, 100);
     s.itemsAt = complete ? this.clock() : 0;
     for (const cls of s.classes) {
       const named = items.filter((x) => x.code === cls.code && x.name === cls.item);
@@ -261,7 +285,7 @@ export class Tracker {
     for (const a of s.assignments) {
       const before = s.seen[`a${a.id}`];
       s.seen[`a${a.id}`] = { name: a.name, due: a.due, changed: a.changed };
-      if (!s.started[a.course]) continue;
+      if (!s.started[a.course] || forOthers(a)) continue;
       const due = a.due ? `Due ${when(a.due)}.` : 'No deadline set.';
       const tell = (title) => this.alert(`${title}: ${a.code}`, `${a.name}. ${due}`, { tab: 'updates' });
       if (!before) tell('New assignment');
@@ -279,17 +303,23 @@ export class Tracker {
       for (const d of discussions) {
         const a = { id: d.discussion, course: forum.course, code: s.courses.find((c) => c.id === forum.course)?.code ?? '', title: text(d.name), body: text(d.message).slice(0, 1500), at: d.created * 1000 };
         all.push(a);
-        if (!s.seen[`d${a.id}`] && s.started[a.course]) this.alert(`Announcement: ${a.code}`, a.title, { tab: 'updates' });
-        s.seen[`d${a.id}`] = 1;
       }
     }
-    s.announcements = all.sort((a, b) => b.at - a.at).slice(0, 30);
+    all.sort((a, b) => b.at - a.at);
+    const keys = new Map(all.map((a) => [a, copyKey(a)]));
+    for (const a of all) {
+      // The same words more than 3 days later are news again, such as a second "No class".
+      const repeat = all.some((b) => b !== a && s.seen[`d${b.id}`] && !forOthers(b) && keys.get(b) === keys.get(a) && Math.abs(a.at - b.at) < 3 * DAY);
+      if (!s.seen[`d${a.id}`] && s.started[a.course] && !forOthers(a) && !repeat) this.alert(`Announcement: ${a.code}`, a.title, { tab: 'updates' });
+      s.seen[`d${a.id}`] = 1;
+    }
+    s.announcements = all.slice(0, 60);
   }
 
   async deadlines() {
     const { s } = this, now = this.clock();
     if (s.auth === 'none') return;
-    const soon = s.assignments.filter((a) => a.due > now && a.due - now <= DAY && s.reminded[a.id] !== a.due);
+    const soon = s.assignments.filter((a) => a.due > now && a.due - now <= DAY && s.reminded[a.id] !== a.due && !forOthers(a));
     for (const a of soon.slice(0, 5)) {
       try {
         const { lastattempt } = await call(await this.token(), 'mod_assign_get_submission_status', { assignid: a.id });
@@ -357,7 +387,7 @@ export class Tracker {
   }
 
   view() {
-    const { s } = this, now = this.clock();
+    const { s } = this, now = this.clock(), copies = new Set(); // newest first, so the newest copy is kept
     const days = [now, now + DAY].map(dateOf), today = weekday(days[0]);
     const monday = now + (today === 6 ? 2 : 1 - today) * DAY; // from Saturday, next week's
     // A weekend day is added only when it is today or tomorrow and has a class.
@@ -368,12 +398,13 @@ export class Tracker {
     return {
       now, auth: s.auth, name: s.name, lastOk: s.lastOk, pollError: s.pollError, days: days.map(show), week: week.map(show),
       phones: s.subs.map((x) => x.endpoint), vapid: publicKey(this.env.VAPID_KEY),
-      assignments: s.assignments.filter((a) => a.due > now).sort((a, b) => a.due - b.due),
-      announcements: s.announcements,
+      assignments: s.assignments.filter((a) => a.due > now).sort((a, b) => a.due - b.due).map((a) => ({ ...a, other: forOthers(a) })),
+      announcements: s.announcements.map((a) => ({ ...a, other: forOthers(a) })).filter((a) => a.other || (!copies.has(copyKey(a)) && copies.add(copyKey(a)))),
       classes: s.classes.map(({ id, code, kind, day, start, end, auto, item, cmid, courseid }) =>
         ({ id, code, kind, day, start, end, auto, item, missing: s.auth !== 'none' && !cmid, ended: s.auth !== 'none' && !courseid, qr: QR_COURSES.includes(code) })),
       newCourses: s.courses.filter((c) => s.choices[c.id] === 'ask'),
       items: s.items,
+      materials: s.materials.map((m) => ({ ...m, other: forOthers({ ...m, body: m.section }) })),
       history: Object.values(s.marks).filter((m) => m.status !== 'waiting').sort((a, b) => b.start - a.start)
         .map((m) => ({ label: m.label, start: m.start, status: m.status, why: m.why, shown: Object.values(m.sessions) })),
     };
@@ -452,7 +483,7 @@ const ACTIONS = {
   ignoreCourse({ id }) { this.s.choices[id] = 'no'; },
 
   async checkNow() {
-    this.s.lastPoll = 0;
+    Object.assign(this.s, { lastPoll: 0, itemsAt: 0 });
     await this.tick();
   },
 

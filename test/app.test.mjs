@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import test from 'node:test';
 import { encrypt, publicKey } from '../push.mjs';
-import { parseForm, sessionTimes, SITE, text, tokenFromLink } from '../spectrum.mjs';
+import { groupsIn, parseForm, sessionTimes, SITE, text, tokenFromLink } from '../spectrum.mjs';
 import { Tracker } from '../tracker.mjs';
 import { FakeSpectrum } from './fake-spectrum.mjs';
 
@@ -317,4 +317,72 @@ test('a class not attended still says so later in the week', async () => {
   await t.app.act('skip', { date: '2026-12-16', id: 'wia1007-l', on: true });
   await t.until('2026-12-18T00:05+08:00');
   assert.equal(t.app.view().week[2].classes.find((c) => c.id === 'wia1007-l').state, 'skipped');
+});
+
+test('reads which groups a title is for', () => {
+  const is = (title, expected) => assert.deepEqual(groupsIn(title), expected, title);
+  is('VIVA 2 - OCC 14', [14]);
+  is('Occ. 3 Class Attendance', [3]);
+  is('OCC/Group 30 Attendance | 2026/2027 Sem 1', [30]);
+  is('Attendance (Tutorials, OCC 1, 1M, 3, 6, 9, 13)', [1, 1, 3, 6, 9, 13]);
+  is('Attendance OCC13, 15 - Lecture', [13, 15]);
+  is('OCC 5 and 8', [5, 8]);
+  is('OCC 2-4 quiz', [2, 3, 4]);
+  is('Tutorial OCC 2 - Wednesday (4pm to 5pm)', [2]);
+  is('OCC 2 - 4pm replacement', [2]);
+  is('Class for T10', [10]);
+  for (const everyone of ['Week 10: Tutorial & Lab Submission', 'Tutorial 5 answers', 'VIVA - 2']) is(everyone, []);
+  for (const everyone of ['OCC11 and others', 'All OCC except OCC 3', 'Quiz for all groups']) is(everyone, null);
+});
+
+test('hides what is only for other groups, and repeated announcements', async () => {
+  const at = (s) => Date.parse(s) / 1000;
+  const t = await start('2026-12-16T18:00+08:00');
+  const post = (discussion, course, name, message = '', created = '2026-12-16T18:01+08:00') => t.site.announcements.push({ discussion, course, name, message, created: at(created) });
+  const long = '<p>The faculty office will be closed on Friday for maintenance work.</p>';
+  t.site.assignments.push({ id: 1, cmid: 11, course: 2, name: 'VIVA 2 - OCC 14', duedate: at('2026-12-17T12:00+08:00'), timemodified: 1 });
+  t.site.assignments.push({ id: 2, cmid: 12, course: 2, name: 'VIVA 2 - OCC 10', duedate: at('2026-12-19T00:00+08:00'), timemodified: 1 });
+  post(1, 6, 'Tutorial OCC 3 cancelled');
+  post(2, 6, 'Tutorial OCC 2 cancelled');
+  post(3, 6, 'Tutorial cancelled', '<p>Dear all, OCC 1 has no class this week.</p>');
+  post(4, 1, 'Office closed', long, '2026-12-16T18:02+08:00');
+  post(5, 2, 'Reminder: Office closed', long, '2026-12-16T18:03+08:00');
+  post(6, 1, 'No class');
+  post(7, 6, 'No class');
+  await t.until('2026-12-16T18:20+08:00');
+  const shown = (list) => list.filter((x) => !x.other);
+  const { assignments, announcements } = t.app.view();
+  assert.deepEqual(shown(assignments).map((a) => a.id), [2]);
+  assert.deepEqual(shown(announcements).map((a) => a.id).sort(), [2, 5, 6, 7], 'the same short title in two courses is not a repeat');
+  assert.deepEqual(announcements.filter((a) => a.other).map((a) => a.id).sort(), [1, 3], 'still there to look at');
+  assert.equal(t.alerts.filter((a) => a.title.startsWith('New assignment')).length, 1);
+  assert.equal(t.alerts.filter((a) => a.title.startsWith('Announcement')).length, 4);
+  t.alerts.length = 0;
+  post(8, 6, 'No class', '', '2026-12-23T08:00+08:00');
+  post(9, 2, 'OCC 5 marks', long);
+  await t.until('2026-12-16T18:40+08:00');
+  post(10, 1, 'OCC 5 marks', long);
+  await t.until('2026-12-17T12:30+08:00');
+  assert.deepEqual(t.titles().filter((x) => !x.includes('ubmitted')), ['Announcement: WIA1007', 'Announcement: WIX1001'], 'no reminder for the other group, and the same words a week later are news');
+});
+
+test('lists course materials, newest first, for every course', async () => {
+  const add = (site, id, course, name, section, at, more) => site.materials.push({ id, course, name, section, at, modname: 'resource', ...more });
+  const t = await start('2026-12-16T18:00+08:00', (s) => {
+    add(s, 401, 5, 'Slides &amp; notes', 'Week 9', 100);
+    add(s, 402, 2, 'Lab sheet', 'Week 10', 200, { modname: 'url' });
+    add(s, 403, 6, 'Marks', 'Tutorial OCC 3', 150);
+    add(s, 404, 1, 'Locked', 'Week 1', 300, { uservisible: false });
+    add(s, 405, 1, 'Quiz', 'Week 1', 300, { modname: 'quiz' });
+  });
+  const ids = () => t.app.view().materials.map((m) => m.cmid);
+  assert.deepEqual(ids(), [402, 403, 401]);
+  assert.deepEqual(t.app.view().materials.filter((m) => m.other).map((m) => m.cmid), [403], 'the section says whose it is');
+  assert.equal(t.site.opened.length, 0);
+  add(t.site, 406, 2, 'Answers', 'Week 10', 400);
+  await t.app.act('checkNow');
+  assert.deepEqual(ids(), [406, 402, 403, 401]);
+  add(t.site, 407, 2, 'More answers', 'Week 10', 500);
+  await t.until('2026-12-16T19:20+08:00');
+  assert.equal(ids()[0], 407, 'found without asking');
 });

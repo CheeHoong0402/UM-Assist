@@ -91,3 +91,16 @@ export const text = (html) => (html ?? '')
   .replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (all, dec, hex, name) =>
     name ? ENTITIES[name.toLowerCase()] ?? all : String.fromCodePoint(Math.min(dec ? +dec : parseInt(hex, 16), 0x10FFFF)))
   .replace(/[^\S\n]+/g, ' ').replace(/ ?\n\s*/g, '\n').trim();
+
+// Numbers that are times, years or dates like "3rd" are not groups.
+const NUMBER = String.raw`\d{1,2}(?!\d|[:.]\d|\s*[ap]\.?m\b)[a-z]?\b`;
+const GROUPS = new RegExp(String.raw`\b(?:(?:occ(?:urrence)?s?|groups?|grp|kumpulan)[\s.:#-]*|t(?=\d))(${NUMBER}(?:(?:[\s,&/+–-]|and\b|dan\b|to\b|hingga\b)+${NUMBER})*)`, 'gi');
+const EVERYONE = /\ball (?:occs?|groups?|classes|tutorials?)\b(?![\s.]*\d)|\bsemua (?:occ|kumpulan|kelas)\b|\bothers\b|\bother (?:occs?|groups?|classes)\b|\bexcept\b|\bkecuali\b/i;
+
+// The groups named in a title or message: "OCC 1, 3 & 5-7" to [1, 3, 5, 6, 7]. Null if it says it is for everyone.
+export function groupsIn(words) {
+  if (EVERYONE.test(words)) return null;
+  return [...words.matchAll(GROUPS)].flatMap(([, list]) =>
+    [...list.matchAll(/(\d+)[a-z]?(?:\s*(?:[–-]|to|hingga)\s*(\d+))?/gi)].flatMap(([, from, to]) =>
+      Array.from({ length: Math.max(1, (to ?? from) - from + 1) }, (_, i) => Number(from) + i)));
+}
