@@ -367,7 +367,9 @@ function draw() {
   for (const link of tabs.children) link.hash === `#${screen()}` ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current');
   const focused = main.contains(document.activeElement) && document.activeElement.id;
   main.replaceChildren(...(view ? SCREENS[screen()]() : login()).flat(3).filter(Boolean));
-  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+  const again = focused && document.getElementById(focused);
+  // An iPhone opens a dropdown whenever it gets focus, so on touch screens it is left alone.
+  if (again && !(again.matches('select') && matchMedia('(pointer: coarse)').matches)) again.focus({ preventScroll: true });
 }
 
 async function refresh() {
